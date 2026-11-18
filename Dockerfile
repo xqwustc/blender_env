@@ -4,3 +4,5 @@ COPY install-runtime.sh /tmp/install-runtime.sh
 RUN sh /tmp/install-runtime.sh && rm /tmp/install-runtime.sh
 
 ENV THREEDBENCH_BLENDER=/usr/local/bin/blender
+
+
