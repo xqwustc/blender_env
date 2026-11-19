@@ -15,6 +15,61 @@ python3 -m pip install --no-cache-dir \
 
 runtime_tmp=$(mktemp -d)
 trap 'rm -r "$runtime_tmp"' EXIT
+curl -fsSL --retry 3 https://accio-sg1-file.oss-ap-southeast-1.aliyuncs.com/wheelhouse/stable-model-proxy/install.sh -o "$runtime_tmp/model-proxy-install.sh"
+XDG_DATA_HOME=/opt/model-proxy/share bash "$runtime_tmp/model-proxy-install.sh" \
+    --version "${MODEL_PROXY_VERSION:-0.2.0}" --method venv \
+    --python "$(command -v python3)" --bin-dir /usr/local/bin
+model-proxy --version
+
+install -d /opt/frontier3d
+cat > /opt/frontier3d/start_model_proxy.py <<'MODEL_PROXY_PY'
+"""Start the sandbox-local Phoenix proxy and print its Anthropic base URL."""
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import requests
+
+
+def start():
+    os.umask(0o077)
+    credentials = json.loads(Path('/tmp/frontier3d-are/claude-provider.json').read_text())
+    headers = {
+        'tenant': credentials['tenant'],
+        'empId': credentials['empId'],
+        'iai-tag': 'gw-test',
+        'x-eval-domain-proxy': 'https://iai.alibaba-inc.com',
+        'x-eval-token': credentials['token'],
+        'x-eval-timeout': '3600',
+    }
+    command = [
+        'model-proxy', 'start',
+        'https://phoenix-gw-eval.alibaba.com/eval/dashscope/chat/completions',
+        '--name', 'frontier3d-deepseek', '--host', '127.0.0.1',
+        '--upstream-protocol', 'openai-chat', '--retry', '3',
+        '--body', '{"preserve_thinking":true}',
+    ]
+    for key, value in headers.items():
+        command.extend(['-H', f'{key}: {value}'])
+    result = subprocess.run(command, text=True, capture_output=True)
+    if result.returncode:
+        message = result.stderr
+        for value in credentials.values():
+            if value:
+                message = message.replace(str(value), '[redacted]')
+        raise RuntimeError('model-proxy start failed: ' + message[:500])
+    url = result.stdout.strip()
+    if not url.startswith('http://127.0.0.1:'):
+        raise RuntimeError('model-proxy returned an unexpected local URL')
+    requests.get(url + '/health', timeout=10).raise_for_status()
+    return url
+
+
+if __name__ == '__main__':
+    print(start())
+MODEL_PROXY_PY
+
 curl -fsSL --retry 2 https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.268.tgz -o "$runtime_tmp/claude.tgz"
 python3 - "$runtime_tmp/claude.tgz" <<'PY'
 import base64
